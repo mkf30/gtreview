@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>My Restaurant Map</title>
+<style>
+:root{--ink:#22252b;--mute:#626874;--line:#dfe2e7;--bg:#f5f6f8;--card:#fff;--accent:#a3341f;--mine:#1f6b52;color-scheme:light}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;height:100dvh;display:flex;flex-direction:column;font:16px/1.45 system-ui,"Hiragino Sans","Noto Sans JP",sans-serif;color:var(--ink);background:var(--bg)}
+button,input,select,textarea{font:inherit;color:inherit}
+button{min-height:44px;padding:8px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);cursor:pointer}
+button.main{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+input,select,textarea{width:100%;min-height:44px;padding:9px 12px;border:1px solid #b9bec7;border-radius:10px;background:#fff}
+:focus-visible{outline:3px solid #3978d6;outline-offset:2px}
+form.search{display:flex;gap:8px;padding:10px;padding-top:max(10px,env(safe-area-inset-top));background:var(--card)}
+form.search input{flex:1;min-width:0}
+#mapwrap{flex:0 0 42dvh;position:relative}
+#loc{position:absolute;top:10px;right:10px;font-size:14px;font-weight:600;box-shadow:0 1px 5px #0003}
+#poi{display:flex;gap:10px;align-items:center;padding:8px 10px;background:var(--card);border-top:1px solid var(--line);font-size:14px}
+#poi span{flex:1}
+.dot{width:18px;height:18px;border-radius:50%;background:#2f6fd0;border:3px solid #fff;box-shadow:0 0 0 1px #2f6fd0}
+#map{height:100%;position:relative;background:#e4e9e4;overflow:hidden}
+#map .fake{position:absolute;transform:translate(-50%,-50%)}
+#map .note{position:absolute;left:10px;bottom:8px;font-size:13px;color:#46504a}
+.bar{display:flex;gap:8px;padding:8px 10px;align-items:center;background:var(--card);border-block:1px solid var(--line)}
+.bar button{padding:6px 12px}
+.bar button[aria-pressed=true]{background:var(--ink);color:#fff}
+.bar select{width:auto;flex:1;min-width:0}
+#msg{padding:8px 12px;font-size:14px;color:var(--mute);min-height:20px}
+#list{flex:1;overflow:auto;margin:0;padding:0 10px max(16px,env(safe-area-inset-bottom));list-style:none}
+#list button{width:100%;text-align:left;margin-bottom:8px;padding:12px}
+.name{font-weight:600;display:block;overflow-wrap:anywhere}
+.scores{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:4px;font-size:14px}
+.scores span{color:var(--mute)}
+.scores b{color:var(--ink);font-variant-numeric:tabular-nums}
+.scores .t b{color:var(--accent)}.scores .m b{color:var(--mine)}
+.pin{background:#fff;border:2px solid #747b87;border-radius:14px;min-height:0;padding:3px 8px;font:600 13px system-ui;color:#22252b;white-space:nowrap}
+.pin.known{border-color:var(--accent);background:var(--accent);color:#fff}
+dialog{width:min(540px,100%);max-width:100%;max-height:92dvh;margin:auto auto 0;border:0;border-radius:18px 18px 0 0;padding:18px 18px max(18px,env(safe-area-inset-bottom));color:inherit}
+dialog::backdrop{background:#0007}
+dialog h2{margin:0 0 4px;font-size:21px;overflow-wrap:anywhere}
+dialog p{margin:6px 0;color:var(--mute);font-size:14px}
+dialog label{display:block;margin:12px 0 4px;font-size:14px;font-weight:600}
+.google{border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:10px 12px;margin:12px 0}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.row>*{flex:1}
+a.btn{display:flex;align-items:center;justify-content:center;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;color:var(--ink);text-decoration:none;text-align:center}
+</style>
+</head>
+<body>
+<form class="search" id="search">
+  <input id="q" type="search" aria-label="Search restaurants" placeholder="Ramen, sushi, a restaurant name" required>
+  <button class="main">Search</button>
+</form>
+<div id="mapwrap"><div id="map"></div><button id="loc" hidden>My location</button></div>
+<div id="poi" hidden><span id="poiText"></span><button class="main" id="poiOpen">Open</button></div>
+<div class="bar">
+  <button id="tabResults" aria-pressed="true">Results</button>
+  <button id="tabSaved" aria-pressed="false">Saved</button>
+  <select id="sort" aria-label="Sort by">
+    <option value="">Default order</option>
+    <option value="t">Tabelog score</option>
+    <option value="g">Google score</option>
+    <option value="m">My score</option>
+  </select>
+  <button id="openSettings" aria-label="Settings">⚙︎</button>
+</div>
+<div id="msg" role="status"></div>
+<ul id="list"></ul>
+
+<dialog id="detail">
+  <form method="dialog" id="form">
+    <h2 id="dName"></h2>
+    <p id="dAddr"></p>
+    <div class="google" id="dGoogle"></div>
+    <div class="row">
+      <a class="btn" id="dTabelog" target="_blank" rel="noopener">Find on Tabelog</a>
+      <a class="btn" id="dMaps" target="_blank" rel="noopener">Open in Google Maps</a>
+    </div>
+    <label for="fT">Tabelog score (type what you see, 1.00–5.00)</label>
+    <input id="fT" type="number" inputmode="decimal" min="1" max="5" step="0.01">
+    <label for="fM">My score</label>
+    <select id="fM"><option value="">Not rated</option><option value="5">5 – Outstanding</option><option value="4">4 – Very good</option><option value="3">3 – Good</option><option value="2">2 – Fair</option><option value="1">1 – Poor</option></select>
+    <label for="fR">My review</label>
+    <textarea id="fR" rows="3"></textarea>
+    <label for="fV">Date visited</label>
+    <input id="fV" type="date">
+    <label for="fN">My name for this place (shown in Saved)</label>
+    <input id="fN" type="text" maxlength="80">
+    <div class="row">
+      <button type="button" id="cancel">Close</button>
+      <button type="button" id="del">Delete my entry</button>
+      <button class="main" value="save">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="settings">
+  <h2>Settings</h2>
+  <p>Your Google Maps key stays in this browser. In Google Cloud, enable Maps JavaScript API and Places API (New), and restrict the key to this page's web address.</p>
+  <label for="key">Google Maps API key</label>
+  <input id="key" type="password" autocomplete="off">
+  <label for="limit">Stop after this many Google lookups per month</label>
+  <input id="limit" type="number" min="1" step="1" inputmode="numeric">
+  <p id="usage"></p>
+  <div class="row"><button class="main" id="saveKey">Save and load map</button><button id="demo">Try the demo</button></div>
+  <div class="row"><button id="backup">Back up my reviews</button><button id="restore">Restore a backup</button></div>
+  <input id="file" type="file" accept="application/json,.json" hidden>
+  <div class="row"><button id="closeSettings">Close</button></div>
+</dialog>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const mem = {};
+const store = {
+  get(k, d){ try { const v = localStorage.getItem("rm." + k); return v === null ? d : JSON.parse(v); } catch { return k in mem ? mem[k] : d; } },
+  set(k, v){ mem[k] = v; try { localStorage.setItem("rm." + k, JSON.stringify(v)); return true; } catch { return false; } }
+};
+const DEMO = [
+  {id:"demo1",name:"Demo Ramen Aoba",addr:"Sample address 1",g:4.2,n:812,x:28,y:35},
+  {id:"demo2",name:"Demo Sushi Minato",addr:"Sample address 2",g:4.5,n:236,x:62,y:28},
+  {id:"demo3",name:"Demo Soba Kawabe",addr:"Sample address 3",g:3.9,n:148,x:47,y:62},
+  {id:"demo4",name:"Demo Yakitori Hinode",addr:"Sample address 4",g:4.0,n:391,x:78,y:66}
+];
+// Only place IDs and your own entries are stored; Google's data is fetched fresh.
+let demo = false, notes = {}, results = [], view = "results", map = null, G = null, markers = [], current = null;
+const say = t => { $("msg").textContent = t; };
+const notesKey = () => demo ? "demoNotes" : "notes";
+const month = () => { const d = new Date(); return d.getFullYear() + "-" + (d.getMonth() + 1); };
+const used = () => { const u = store.get("usage", {}); return u.month === month() ? u.count : 0; };
+const namesUsed = () => { const u = store.get("usage", {}); return u.month === month() ? u.names || 0 : 0; };
+function spendName(){
+  if (namesUsed() >= 4500) throw new Error("Monthly limit of 4,500 name lookups reached.");
+  store.set("usage", {month: month(), count: used(), names: namesUsed() + 1});
+}
+function spend(){
+  const limit = store.get("limit", 900);
+  if (used() >= limit) throw new Error("Monthly limit of " + limit + " lookups reached. You can change it in Settings.");
+  store.set("usage", {month: month(), count: used() + 1, names: namesUsed()});
+}
+function el(tag, cls, text){ const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+const fmt = (v, d) => v == null ? "–" : Number(v).toFixed(d);
+
+function scoreLine(r, n){
+  const s = el("div", "scores");
+  const add = (c, label, val) => { const x = el("span", c, label + " "); x.append(el("b", "", val)); s.append(x); };
+  add("t", "Tabelog", fmt(n.t, 2));
+  if (r) add("g", "Google Maps", fmt(r.g, 1) + (r.n ? " (" + r.n + ")" : ""));
+  add("m", "Mine", n.m ? n.m + "/5" : "–");
+  return s;
+}
+function render(){
+  $("tabResults").setAttribute("aria-pressed", view === "results");
+  $("tabSaved").setAttribute("aria-pressed", view === "saved");
+  let rows = view === "results" ? results.map(r => ({id: r.id, r, n: notes[r.id] || {}}))
+    : Object.keys(notes).map(id => ({id, r: results.find(r => r.id === id), n: notes[id]}));
+  const k = $("sort").value;
+  const val = o => (k === "g" ? o.r && o.r.g : o.n[k]) || -1;
+  if (k) rows = rows.slice().sort((a, b) => val(b) - val(a));
+  $("list").replaceChildren(...rows.map(o => {
+    const li = el("li"), b = el("button");
+    b.append(el("span", "name", o.r ? o.r.name : o.n.name || "Unnamed place"), scoreLine(o.r, o.n));
+    if (o.n.r) b.append(el("div", "", o.n.r));
+    b.onclick = () => open_(o.id);
+    li.append(b); return li;
+  }));
+  if (view === "saved" && !rows.length) say("Nothing saved yet. Open a restaurant and add a score or review.");
+  drawPins();
+}
+function pinEl(r, tag){
+  const t = (notes[r.id] || {}).t;
+  const p = el(tag, "pin" + (t ? " known" : ""), t ? "T " + fmt(t, 2) : "G " + fmt(r.g, 1));
+  return p;
+}
+function drawPins(){
+  if (demo){
+    $("map").replaceChildren(...results.map(r => {
+      const p = pinEl(r, "button"); p.classList.add("fake"); p.style.left = r.x + "%"; p.style.top = r.y + "%";
+      p.setAttribute("aria-label", r.name); p.onclick = () => open_(r.id); return p;
+    }), el("div", "note", "Demo: invented restaurants, no real map"));
+    return;
+  }
+  markers.forEach(m => { m.map = null; }); markers = [];
+  if (!map) return;
+  for (const r of results){
+    if (!r.loc) continue;
+    const m = new G.AdvancedMarkerElement({map, position: r.loc, title: r.name, content: pinEl(r, "div"), gmpClickable: true});
+    m.addEventListener("gmp-click", () => open_(r.id));
+    markers.push(m);
+  }
+}
+const FIELDS = ["id", "displayName", "formattedAddress", "location", "rating", "userRatingCount", "googleMapsURI"];
+const fromPlace = p => ({id: p.id, name: p.displayName, addr: p.formattedAddress, loc: p.location, g: p.rating, n: p.userRatingCount, uri: p.googleMapsURI});
+
+const names = {}; // names fetched this session only
+async function open_(id){
+  let r = results.find(x => x.id === id) || (demo && DEMO.find(x => x.id === id));
+  if (!r && demo) return;
+  if (!r){
+    // Name only, and only if you haven't named it yourself. The Google score loads on request.
+    let name = names[id] || (notes[id] || {}).name;
+    if (!name){
+      if (!G) return say("Add your Google Maps key in Settings to open this place.");
+      try {
+        spendName(); say("Loading…");
+        const p = new G.Place({id});
+        await p.fetchFields({fields: ["displayName"]});
+        name = names[id] = p.displayName; say("");
+      } catch (e) { return say("Couldn't load this place. " + e.message); }
+    }
+    r = {id, name, partial: true};
+  }
+  const n = notes[id] || {};
+  current = r;
+  showPlace(r);
+  $("fT").value = n.t ?? ""; $("fM").value = n.m ?? ""; $("fR").value = n.r || ""; $("fV").value = n.v || ""; $("fN").value = n.name || "";
+  $("del").hidden = !notes[id];
+  if (!$("detail").open) $("detail").showModal();
+}
+function showPlace(r){
+  $("dName").textContent = r.name; $("dAddr").textContent = r.addr || "";
+  if (r.partial){
+    const b = el("button", "", "Show Google score (1 lookup)"); b.type = "button"; b.onclick = () => loadScore(r.id, b);
+    $("dGoogle").replaceChildren(b);
+  } else $("dGoogle").replaceChildren(el("b", "", "Google Maps " + fmt(r.g, 1)), " from " + (r.n || 0) + " reviews");
+  $("dTabelog").href = "https://tabelog.com/rstLst/?sk=" + encodeURIComponent(r.name);
+  $("dMaps").hidden = demo;
+  $("dMaps").href = r.uri || "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(r.name) + "&query_place_id=" + encodeURIComponent(r.id);
+}
+async function loadScore(id, b){
+  if (!G){ b.textContent = "Google Maps isn't loaded"; return; }
+  b.disabled = true; b.textContent = "Loading…";
+  try {
+    spend();
+    const p = new G.Place({id});
+    await p.fetchFields({fields: FIELDS});
+    const r = fromPlace(p);
+    if (!results.some(x => x.id === id)) results.push(r);
+    render();
+    if (current.id === id){ current = r; showPlace(r); }
+    if (r.loc) map.panTo(r.loc);
+  } catch (e) { b.disabled = false; b.textContent = "Couldn't load. Try again"; say(e.message); }
+}
+let poiId = null;
+function showPoi(id){
+  poiId = id; $("poi").hidden = !id;
+  if (!id) return;
+  const n = notes[id];
+  $("poiText").textContent = n ? "Tabelog " + fmt(n.t, 2) + " · Mine " + (n.m ? n.m + "/5" : "–") : "Add a Tabelog score or review";
+}
+$("poiOpen").onclick = () => open_(poiId);
+let dot = null;
+$("loc").onclick = () => {
+  if (!navigator.geolocation) return say("This browser can't share your location.");
+  say("Finding you…");
+  navigator.geolocation.getCurrentPosition(p => {
+    if (!G) return;
+    const here = {lat: p.coords.latitude, lng: p.coords.longitude};
+    if (dot) dot.map = null;
+    dot = new G.AdvancedMarkerElement({map, position: here, title: "You are here", content: el("div", "dot")});
+    map.setCenter(here); map.setZoom(17); say("Tap a restaurant icon, or search this area.");
+  }, e => say(e.code === 1 ? "Location is blocked. Allow it for this site in your iPhone's settings." : "Couldn't find your location. Try again."),
+  {enableHighAccuracy: true, timeout: 15000, maximumAge: 30000});
+};
+function persist(){ return store.set(notesKey(), notes); }
+$("form").addEventListener("submit", () => {
+  const n = {t: $("fT").value ? +$("fT").value : null, m: $("fM").value ? +$("fM").value : null, r: $("fR").value.trim(), v: $("fV").value, name: $("fN").value.trim()};
+  if (n.t || n.m || n.r || n.v || n.name) notes[current.id] = n; else delete notes[current.id];
+  say(persist() ? "Saved." : "Saved for now only: this browser is blocking storage, so back up before closing.");
+  render(); if (poiId) showPoi(poiId);
+});
+$("cancel").onclick = () => $("detail").close();
+$("del").onclick = () => {
+  if ($("del").dataset.sure !== current.id){ $("del").dataset.sure = current.id; $("del").textContent = "Tap again to delete"; return; }
+  delete notes[current.id]; persist(); $("detail").close(); say("Entry deleted."); render(); if (poiId) showPoi(poiId);
+};
+$("detail").addEventListener("close", () => { $("del").dataset.sure = ""; $("del").textContent = "Delete my entry"; });
+
+$("search").addEventListener("submit", async e => {
+  e.preventDefault(); $("q").blur(); view = "results"; showPoi(null);
+  const q = $("q").value.trim();
+  if (!q) return;
+  if (demo){ results = DEMO.filter(r => r.name.toLowerCase().includes(q.toLowerCase())); say(results.length + " demo results"); return render(); }
+  if (!G) return showSettings();
+  try {
+    spend(); say("Searching…");
+    const {places} = await G.Place.searchByText({textQuery: q, fields: FIELDS, includedType: "restaurant",
+      locationBias: map.getBounds() || map.getCenter(), maxResultCount: 20, language: "ja", region: "jp"});
+    results = places.map(fromPlace);
+    if (results.length){ const b = new google.maps.LatLngBounds(); results.forEach(r => r.loc && b.extend(r.loc)); map.fitBounds(b, 40); }
+    say(results.length ? results.length + " results · " + used() + " lookups this month" : "No restaurants found. Try another word or move the map.");
+    render();
+  } catch (err) { say("Search failed. " + err.message); }
+});
+$("tabResults").onclick = () => { view = "results"; say(""); render(); };
+$("tabSaved").onclick = () => { view = "saved"; say(""); render(); };
+$("sort").onchange = render;
+
+function showSettings(){
+  $("key").value = store.get("key", ""); $("limit").value = store.get("limit", 900);
+  $("usage").textContent = used() + " lookups and " + namesUsed() + " name lookups used this month in this browser. Google Cloud quotas are the real safeguard.";
+  $("settings").showModal();
+}
+$("openSettings").onclick = showSettings;
+$("closeSettings").onclick = () => $("settings").close();
+$("saveKey").onclick = () => {
+  const k = $("key").value.trim();
+  if (!k) return $("key").focus();
+  store.set("limit", Math.max(1, Math.floor(+$("limit").value) || 900));
+  const same = G && k === store.get("key", "");
+  const ok = store.set("key", k); store.set("demo", false);
+  $("settings").close();
+  if (same && !demo) return;
+  if ((G || document.querySelector("script[data-gmaps]")) && ok) return location.reload();
+  start(k);
+};
+$("demo").onclick = () => { $("settings").close(); demo = true; $("loc").hidden = true; showPoi(null); notes = store.get("demoNotes", {}); results = DEMO.slice(); view = "results"; say("Demo mode. Tap a restaurant to add scores."); render(); };
+$("backup").onclick = () => {
+  const a = el("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(notes, null, 2)], {type: "application/json"}));
+  a.download = "restaurant-reviews.json"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+};
+$("restore").onclick = () => $("file").click();
+$("file").onchange = async () => {
+  const f = $("file").files[0]; if (!f) return;
+  try {
+    const d = JSON.parse(await f.text());
+    if (!d || typeof d !== "object" || Array.isArray(d) || !Object.values(d).every(x => x && typeof x === "object")) throw 0;
+    notes = {...notes, ...d}; persist(); view = "saved"; $("settings").close(); say("Backup restored."); render();
+  } catch { $("usage").textContent = "That file isn't a valid backup."; }
+  $("file").value = "";
+};
+window.gm_authFailure = () => { G = null; say("Google rejected the key. Check billing, enabled APIs and the website restriction."); };
+function start(key){
+  demo = false; notes = store.get("notes", {}); results = []; $("map").replaceChildren(); say("Loading map…"); render();
+  window.__gmReady = async () => {
+    try {
+      const [{Map}, {AdvancedMarkerElement}, {Place}] = await Promise.all(["maps", "marker", "places"].map(l => google.maps.importLibrary(l)));
+      map = new Map($("map"), {center: {lat: 35.6812, lng: 139.7671}, zoom: 14, mapId: "DEMO_MAP_ID", streetViewControl: false, fullscreenControl: false, mapTypeControl: false, gestureHandling: "greedy"});
+      G = {AdvancedMarkerElement, Place};
+      map.addListener("click", e => showPoi(e.placeId || null)); // Google's own pop-up still opens
+      $("loc").hidden = false;
+      say("Tap My location, or move the map and search.");
+    } catch (e) { say("The map couldn't start. " + e.message); }
+  };
+  const s = el("script"); s.dataset.gmaps = "1"; s.async = true;
+  s.src = "https://maps.googleapis.com/maps/api/js?key=" + encodeURIComponent(key) + "&v=weekly&loading=async&language=ja&region=JP&callback=__gmReady";
+  s.onerror = () => { s.remove(); say("Couldn't reach Google Maps. Check your connection."); };
+  document.head.append(s);
+}
+if (store.get("key", "")) start(store.get("key", "")); else $("demo").click();
+</script>
+</body>
+</html>
